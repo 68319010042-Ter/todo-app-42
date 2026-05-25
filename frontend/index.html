@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DevOps Todo App</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: "Segoe UI", sans-serif; background: #f0f4f8; display: flex; justify-content: center; padding: 2rem; }
+    .container { background: white; border-radius: 12px; padding: 2rem; width: 100%; max-width: 600px; box-shadow: 0 2px 16px rgba(0,0,0,.08); height: fit-content; }
+    h1 { font-size: 1.5rem; margin-bottom: 1.5rem; color: #1a1a2e; }
+    .add-form { display: flex; gap: .5rem; margin-bottom: 1.5rem; }
+    .add-form input { flex: 1; padding: .6rem 1rem; border: 1px solid #ccc; border-radius: 8px; font-size: 1rem; }
+    .add-form button { padding: .6rem 1.2rem; background: #2E75B6; color: white; border: none; border-radius: 8px; cursor: pointer; font-size: 1rem; }
+    .add-form button:hover { background: #1a5a99; }
+    .todo-item { display: flex; align-items: center; gap: .75rem; padding: .75rem; border-bottom: 1px solid #eee; }
+    .todo-item:last-child { border-bottom: none; }
+    .todo-item input[type="checkbox"] { width: 18px; height: 18px; cursor: pointer; }
+    .todo-title { flex: 1; font-size: 1rem; padding: .3rem; border: 1px solid transparent; border-radius: 4px; }
+    .todo-title.done { text-decoration: line-through; color: #999; }
+    /* สไตล์เพิ่มเติมสำหรับ Input ตอนแก้ไข */
+    .todo-title.editing { border: 1px solid #2E75B6; background: #fff; outline: none; }
+    .btn-group { display: flex; gap: .3rem; }
+    .edit-btn { background: #4e66f0; color: white; border: none; border-radius: 6px; padding: .3rem .7rem; cursor: pointer; font-size: .85rem; }
+    .edit-btn:hover { background: #4e66f0; }
+    .delete-btn { background: #e53e3e; color: white; border: none; border-radius: 6px; padding: .3rem .7rem; cursor: pointer; font-size: .85rem; }
+    .delete-btn:hover { background: #c0392b; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>📋 DevOps Todo List</h1>
+    <div class="add-form">
+      <input type="text" id="new-todo" placeholder="พิมพ์งานใหม่แล้วกด Enter" />
+      <button onclick="addTodo()">เพิ่ม</button>
+    </div>
+    <div id="todo-list">กำลังโหลด...</div>
+  </div>
+
+  <script>
+    const API = 'http://localhost:3001/api';
+    let localTodos = []; // เก็บข้อมูลไว้ที่ Client เพื่อทำ Real-time UI Update
+
+    // ดึงข้อมูลครั้งแรก
+    async function fetchTodos() {
+      try {
+        const res = await fetch(`${API}/todos`);
+        localTodos = await res.json();
+        renderTodos();
+      } catch (err) {
+        console.error("ไม่สามารถดึงข้อมูลได้:", err);
+        document.getElementById('todo-list').innerHTML = '<p style="color:red">เกิดข้อผิดพลาดในการเชื่อมต่อ</p>';
+      }
+    }
+
+    // เรนเดอร์ UI จาก localTodos ตัวปัจจุบัน
+    function renderTodos() {
+      const list = document.getElementById('todo-list');
+      if (localTodos.length === 0) { 
+        list.innerHTML = '<p style="color:#999">ยังไม่มีงาน</p>'; 
+        return; 
+      }
+      
+      list.innerHTML = localTodos.map(t => `
+        <div class="todo-item" id="item-${t.id}">
+          <input type="checkbox" ${t.completed ? 'checked' : ''} onchange="toggleTodo(${t.id})" />
+          <span id="title-${t.id}" class="todo-title ${t.completed ? 'done' : ''}">${t.title}</span>
+          <div class="btn-group">
+            <button class="edit-btn" id="btn-edit-${t.id}" onclick="enableEdit(${t.id})">แก้ไข</button>
+            <button class="delete-btn" onclick="deleteTodo(${t.id})">ลบ</button>
+          </div>
+        </div>`).join('');
+    }
+
+    // 1. เพิ่มข้อมูลแบบ Real-time
+    async function addTodo() {
+      const input = document.getElementById('new-todo');
+      const title = input.value.trim();
+      if (!title) return;
+
+      // สร้าง Object จำลองขึ้นมาแสดงบนจอก่อนทันที (Optimistic UI)
+      const fakeId = Date.now();
+      const newTodo = { id: fakeId, title, completed: false };
+      localTodos.push(newTodo);
+      renderTodos();
+      input.value = '';
+
+      // ส่งไปบันทึกที่ Backend ข้างหลังบ้าน
+      try {
+        const res = await fetch(`${API}/todos`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title })
+        });
+        const savedTodo = await res.json();
+        
+        // อัปเดต id จริงที่ได้จากเบสกลับไปแทนที่ id จำลอง
+        const index = localTodos.findIndex(t => t.id === fakeId);
+        if (index !== -1) localTodos[index] = savedTodo;
+      } catch (err) {
+        fetchTodos(); // ถ้าเซิร์ฟเวอร์พัง ให้ดึงข้อมูลจริงมาเซ็ตใหม่
+      }
+    }
+
+    // 2. ติ๊กเลือกสถานะแบบ Real-time
+    async function toggleTodo(id) {
+      // อัปเดตสถานะที่ฝั่ง Client ทันที
+      const todo = localTodos.find(t => t.id === id);
+      if (todo) {
+        todo.completed = !todo.completed;
+        const titleSpan = document.getElementById(`title-${id}`);
+        if (titleSpan) titleSpan.classList.toggle('done');
+      }
+
+      // ยิง API ไปอัปเดตหลังบ้าน
+      try {
+        await fetch(`${API}/todos/${id}`, { method: 'PATCH' });
+      } catch (err) {
+        fetchTodos(); // หากยิงไม่ผ่านให้โหลดใหม่
+      }
+    }
+
+    // 3. เปิดโหมดแก้ไขชื่อข้อความ (Inline Edit)
+    function enableEdit(id) {
+      const titleSpan = document.getElementById(`title-${id}`);
+      const editBtn = document.getElementById(`btn-edit-${id}`);
+      
+      // เปลี่ยน span เป็นการอนุญาตให้พิมพ์ (contenteditable)
+      titleSpan.contentEditable = true;
+      titleSpan.classList.add('editing');
+      titleSpan.focus();
+      
+      // เปลี่ยนปุ่มแก้ไขเป็นปุ่มบันทึก
+      editBtn.innerText = "บันทึก";
+      editBtn.style.background = "#5cb85c";
+      editBtn.setAttribute("onclick", `saveEdit(${id})`);
+
+      // กด Enter เพื่อบันทึกได้เลย
+      titleSpan.onkeydown = (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          saveEdit(id);
+        }
+      };
+    }
+
+    // 4. บันทึกข้อมูลที่แก้ไขแบบ Real-time
+    async function saveEdit(id) {
+      const titleSpan = document.getElementById(`title-${id}`);
+      const updatedTitle = titleSpan.innerText.trim();
+      
+      if (!updatedTitle) return deleteTodo(id);
+
+      // อัปเดตลงตัวแปร Local ทันที
+      const todo = localTodos.find(t => t.id === id);
+      if (todo) todo.title = updatedTitle;
+
+      // คืนค่าปุ่มและหน้าตา UI
+      titleSpan.contentEditable = false;
+      titleSpan.classList.remove('editing');
+      renderTodos(); // วาดใหม่เพื่อให้ปุ่มกลับมาเหมือนเดิม
+
+      // ยิงไปอัปเดตที่ Backend (สมมติว่าใช้ PATCH หรือ PUT ไปที่ /todos/:id)
+      try {
+        await fetch(`${API}/todos/${id}`, {
+          method: 'PATCH', // หรือเปลี่ยนเป็น 'PUT' ตามโครงสร้างหลังบ้านของคุณ
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: updatedTitle }) 
+        });
+      } catch (err) {
+        fetchTodos();
+      }
+    }
+
+    // 5. ลบข้อมูลแบบ Real-time
+    async function deleteTodo(id) {
+      if (!confirm('ลบงานนี้?')) return;
+
+      // ลบออกจากตัวแปรหน้าจอก่อนทันที
+      localTodos = localTodos.filter(t => t.id !== id);
+      renderTodos();
+
+      // ยิงไปลบที่หลังบ้าน
+      try {
+        await fetch(`${API}/todos/${id}`, { method: 'DELETE' });
+      } catch (err) {
+        fetchTodos();
+      }
+    }
+
+    document.getElementById('new-todo').addEventListener('keydown', e => { if (e.key === 'Enter') addTodo(); });
+    fetchTodos();
+  </script>
+</body>
+</html>
